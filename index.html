@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dịch Mã Morse Có Bảng Chú Giải</title>
+    <!-- Tải thư viện Face Mesh từ Google MediaPipe -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+    
+    <style>
+        body { 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+            background-color: #1e272e; 
+            color: white;
+            margin: 0;
+            padding: 20px;
+        }
+        .container {
+            display: flex;
+            gap: 20px;
+            max-width: 1400px;
+            width: 100%;
+            justify-content: center;
+            align-items: flex-start;
+            flex-wrap: wrap;
+        }
+        .camera-box { 
+            position: relative; 
+            width: 640px; 
+            height: 480px; 
+            background-color: #000;
+            border-radius: 10px;
+            overflow: hidden;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+        }
+        video, canvas { 
+            position: absolute; 
+            top: 0; 
+            left: 0; 
+            width: 100%; 
+            height: 100%; 
+            transform: scaleX(-1); 
+        }
+        canvas { z-index: 10; }
+        
+        .panel {
+            background: #2f3542;
+            padding: 20px;
+            border-radius: 10px;
+            width: 350px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        
+        /* Cột hiển thị bảng tra mã Morse */
+        .morse-guide {
+            background: #2f3542;
+            padding: 20px;
+            border-radius: 10px;
+            width: 250px;
+            font-family: monospace;
+            font-size: 16px;
+            height: 480px;
+            overflow-y: auto;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+        }
+        .morse-guide h3 { margin-top: 0; color: #ffeb3b; text-align: center; }
+        .guide-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 4px 10px;
+            border-bottom: 1px solid #444;
+        }
+        .guide-item span:first-child { font-weight: bold; color: #7bed9f; }
+        
+        .status { font-size: 18px; font-weight: bold; color: #ffa502; }
+        .morse-code {
+            font-size: 32px; font-family: monospace;
+            background: #111; padding: 10px; border-radius: 5px;
+            min-height: 40px; letter-spacing: 5px; text-align: center;
+        }
+        .note-box {
+            font-size: 24px; background: #f1f2f6; color: #2f3542;
+            padding: 15px; border-radius: 5px; flex-grow: 1;
+            min-height: 120px; white-space: pre-wrap; font-weight: bold;
+        }
+        button { 
+            padding: 12px; font-size: 16px; cursor: pointer; 
+            background: #ff4757; color: white; border: none; 
+            border-radius: 5px; font-weight: bold;
+        }
+        button:hover { background: #ff6b81; }
+        .instructions { font-size: 14px; color: #ced6e0; line-height: 1.6; }
+    </style>
+</head>
+<body>
+
+    <h2>Máy Dịch Mã Morse Qua Cử Chỉ (Có Bảng Chú Giải)</h2>
+    
+    <div class="container">
+        <!-- Bảng tra mã Morse bên trái -->
+        <div class="morse-guide">
+            <h3>BẢNG MÃ MORSE</h3>
+            <div id="guide-list"></div>
+        </div>
+
+        <!-- Camera ở giữa -->
+        <div class="camera-box">
+            <video id="video" autoplay playsinline></video>
+            <canvas id="canvas" width="640" height="480"></canvas>
+        </div>
+        
+        <!-- Bảng điều khiển và kết quả bên phải -->
+        <div class="panel">
+            <div class="instructions">
+                <strong>Hướng dẫn:</strong><br>
+                👅 Thè lưỡi nhanh (&lt; 0.3s) ➡️ Tít ( . )<br>
+                👅 Thè lưỡi lâu (&gt; 0.3s) ➡️ Tè ( - )<br>
+                Ngậm miệng 1.5s ➡️ Tự dịch ra chữ cái<br>
+                Ngậm miệng 3.5s ➡️ Cách 1 khoảng trắng
+            </div>
+            
+            <div>Trạng thái: <span id="status-text" class="status">Đang nạp AI...</span></div>
+            <div>Mã đang gõ:</div>
+            <div id="current-morse" class="morse-code"></div>
+            <div>Kết quả:</div>
+            <div id="final-note" class="note-box"></div>
+            <button onclick="clearNote()">🗑️ Xóa Chữ</button>
+        </div>
+    </div>
+
+    <script>
+        const morseDict = {
+            "A": ".-", "B": "-...", "C": "-.-.", "D": "-..", "E": ".",
+            "F": "..-.", "G": "--.", "H": "....", "I": "..", "J": ".---",
+            "K": "-.-", "L": ".-..", "M": "--", "N": "-.", "O": "---",
+            "P": ".--.", "Q": "--.-", "R": ".-.", "S": "...", "T": "-",
+            "U": "..-", "V": "...-", "W": ".--", "X": "-..-", "Y": "-.--", "Z": "--..",
+            "1": ".----", "2": "..---", "3": "...--", "4": "....-", "5": ".....",
+            "6": "-....", "7": "--...", "8": "---..", "9": "----.", "0": "-----"
+        };
+        
+        // Tạo bảng đảo ngược để dò từ mã Morse ra chữ cái
+        const reverseMorseDict = Object.fromEntries(Object.entries(morseDict).map(([k, v]) => [v, k]));
+
+        // Hiển thị bảng chú giải Morse ra giao diện
+        const guideList = document.getElementById('guide-list');
+        for (const [letter, code] of Object.entries(morseDict)) {
+            guideList.innerHTML += `<div class="guide-item"><span>${letter}</span> <span>${code}</span></div>`;
+        }
+
+        const videoElement = document.getElementById('video');
+        const canvasElement = document.getElementById('canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const uiStatus = document.getElementById('status-text');
+        const uiMorse = document.getElementById('current-morse');
+        const uiNote = document.getElementById('final-note');
+
+        let isMouthOpen = false;
+        let openStartTime = 0;
+        let lastCloseTime = Date.now();
+        let currentSequence = "";
+        let translatedText = "";
+
+        function clearNote() {
+            translatedText = "";
+            currentSequence = "";
+            updateUI();
+        }
+
+        function updateUI() {
+            uiMorse.innerText = currentSequence;
+            uiNote.innerText = translatedText;
+        }
+
+        function onResults(results) {
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            const now = Date.now();
+
+            if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+                const landmarks = results.multiFaceLandmarks[0];
+                const upperLip = landmarks[13];
+                const lowerLip = landmarks[14];
+
+                canvasCtx.fillStyle = "#00FF00";
+                canvasCtx.beginPath();
+                canvasCtx.arc(upperLip.x * canvasElement.width, upperLip.y * canvasElement.height, 4, 0, 2 * Math.PI);
+                canvasCtx.arc(lowerLip.x * canvasElement.width, lowerLip.y * canvasElement.height, 4, 0, 2 * Math.PI);
+                canvasCtx.fill();
+
+                const mouthDistance = lowerLip.y - upperLip.y;
+
+                if (mouthDistance > 0.02) { 
+                    if (!isMouthOpen) {
+                        isMouthOpen = true;
+                        openStartTime = now;
+                    }
+                    uiStatus.innerText = "Đang mở... 🔴";
+                    uiStatus.style.color = "#ff4757";
+                    
+                    canvasCtx.fillStyle = "#ff4757";
+                    canvasCtx.beginPath();
+                    canvasCtx.arc(upperLip.x * canvasElement.width, upperLip.y * canvasElement.height, 6, 0, 2 * Math.PI);
+                    canvasCtx.arc(lowerLip.x * canvasElement.width, lowerLip.y * canvasElement.height, 6, 0, 2 * Math.PI);
+                    canvasCtx.fill();
+
+                } else { 
+                    handleMouthClose(now);
+                    uiStatus.innerText = "Sẵn sàng gõ 🟢";
+                    uiStatus.style.color = "#2ed573";
+                }
+            } else {
+                handleMouthClose(now);
+                uiStatus.innerText = "Chờ camera...";
+                uiStatus.style.color = "#ffa502";
+            }
+
+            if (!isMouthOpen) {
+                if (currentSequence !== "" && (now - lastCloseTime > 1500)) {
+                    let char = reverseMorseDict[currentSequence] || "?";
+                    translatedText += char;
+                    currentSequence = "";
+                    updateUI();
+                }
+                
+                if (currentSequence === "" && translatedText.length > 0 && translatedText.slice(-1) !== " ") {
+                    if (now - lastCloseTime > 3500) {
+                        translatedText += " ";
+                        lastCloseTime = now;
+                        updateUI();
+                    }
+                }
+            }
+            canvasCtx.restore();
+        }
+
+        function handleMouthClose(nowTime) {
+            if (isMouthOpen) {
+                isMouthOpen = false;
+                let duration = nowTime - openStartTime;
+                
+                if (duration >= 50 && duration < 300) { 
+                    currentSequence += "."; 
+                } else if (duration >= 300) {           
+                    currentSequence += "-"; 
+                }
+                lastCloseTime = nowTime;
+                updateUI();
+            }
+        }
+
+        const faceMesh = new FaceMesh({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`;
+        }});
+        faceMesh.setOptions({
+            maxNumFaces: 1, refineLandmarks: true,
+            minDetectionConfidence: 0.5, minTrackingConfidence: 0.5
+        });
+        faceMesh.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => { await faceMesh.send({image: videoElement}); },
+            width: 640, height: 480
+        });
+        camera.start();
+    </script>
+</body>
+</html>
